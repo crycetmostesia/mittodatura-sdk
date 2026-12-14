@@ -1,6 +1,7 @@
 import asyncio
 import hashlib
 import hmac
+import json
 import time
 from typing import Any
 
@@ -16,6 +17,8 @@ class MittodaturaError(Exception):
 
 
 class MittodaturaClient:
+    """Async-клиент B2B API mittodatura. Работает по ключу X-Api-Key (live или sandbox)."""
+
     def __init__(self, base_url: str, api_key: str, timeout: float = 15.0):
         self._client = httpx.AsyncClient(
             base_url=base_url.rstrip("/"),
@@ -39,12 +42,20 @@ class MittodaturaClient:
         resp = await self._client.get("/api/v1/catalog")
         return self._parse(resp)
 
+    async def get_balance(self) -> dict[str, Any]:
+        """Баланс организации по API-ключу: available/held по каждой валюте."""
+        resp = await self._client.get("/api/v1/balance")
+        return self._parse(resp)
+
     async def create_order(
         self,
         external_order_id: str,
         product_sku: str,
         customer_payload: dict[str, Any],
     ) -> dict[str, Any]:
+        if not external_order_id or len(str(external_order_id)) > 128:
+            raise ValueError("external_order_id must be 1..128 characters (Idempotency-Key)")
+
         resp = await self._client.post(
             "/api/v1/orders",
             headers={"Idempotency-Key": str(external_order_id)},
@@ -64,9 +75,10 @@ class MittodaturaClient:
         external_order_id: str,
         product_sku: str,
         customer_payload: dict[str, Any],
-        poll_interval: float = 1.0,
-        timeout: float = 45.0,
+        poll_interval: float = 1.5,
+        timeout: float = 180.0,
     ) -> dict[str, Any]:
+        """Создаёт заказ и ждёт финальный статус. Для продакшена лучше вебхуки."""
         created = await self.create_order(external_order_id, product_sku, customer_payload)
         order_id = created["orderId"]
         deadline = time.monotonic() + timeout
@@ -101,12 +113,22 @@ class MittodaturaClient:
 
     @staticmethod
     def _parse(resp: httpx.Response) -> dict[str, Any]:
-        data = resp.json() if resp.content else {}
+        try:
+            data = resp.json() if resp.content else {}
+        except json.JSONDecodeError:
+            data = {}
+
         if resp.is_success:
             return data
-        err = data.get("error", {})
-        raise MittodaturaError(
-            code=err.get("code", f"HTTP_{resp.status_code}"),
-            message=err.get("message", resp.text),
-            status_code=resp.status_code,
-        )
+
+        # API отдаёт {"error": {"code": ..., "message": ...}}, но в старых
+        # эндпоинтах встречается {"error": "текст"} — поддерживаем оба формата.
+        error = data.get("error") if isinstance(data, dict) else None
+        if isinstance(error, dict):
+            code = error.get("code") or f"HTTP_{resp.status_code}"
+            message = error.get("message") or resp.text
+        else:
+            code = f"HTTP_{resp.status_code}"
+            message = error if isinstance(error, str) else resp.text
+
+        raise MittodaturaError(code=code, message=message, status_code=resp.status_code)
