@@ -1,0 +1,14 @@
+{
+  "name": "mittodatura/sdk",
+  "description": "PHP client for the mittodatura B2B digital goods API",
+  "type": "library",
+  "require": {
+    "php": ">=8.1",
+    "ext-curl": "*",
+    "ext-json": "*"
+  },
+  "autoload": {
+    "classmap": ["MittodaturaClient.php"]
+  },
+  "license": "MIT"
+}
