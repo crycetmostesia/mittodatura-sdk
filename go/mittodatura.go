@@ -55,6 +55,10 @@ func (c *Client) CreateOrder(ctx context.Context, externalOrderID, productSKU st
 	return c.do(ctx, http.MethodPost, c.baseURL+"/api/v1/orders", body, headers)
 }
 
+func (c *Client) GetBalance(ctx context.Context) (map[string]any, error) {
+	return c.do(ctx, http.MethodGet, c.baseURL+"/api/v1/balance", nil, nil)
+}
+
 func (c *Client) GetOrder(ctx context.Context, orderID string) (map[string]any, error) {
 	return c.do(ctx, http.MethodGet, c.baseURL+"/api/v1/orders/"+orderID, nil, nil)
 }
@@ -145,12 +149,17 @@ func (c *Client) do(ctx context.Context, method, targetURL string, body any, ext
 
 	code := fmt.Sprintf("HTTP_%d", resp.StatusCode)
 	msg := string(respBytes)
-	if errObj, ok := data["error"].(map[string]any); ok {
-		if cStr, ok := errObj["code"].(string); ok && cStr != "" {
+	switch errVal := data["error"].(type) {
+	case map[string]any:
+		if cStr, ok := errVal["code"].(string); ok && cStr != "" {
 			code = cStr
 		}
-		if mStr, ok := errObj["message"].(string); ok && mStr != "" {
+		if mStr, ok := errVal["message"].(string); ok && mStr != "" {
 			msg = mStr
+		}
+	case string:
+		if errVal != "" {
+			msg = errVal
 		}
 	}
 
