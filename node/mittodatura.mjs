@@ -4,6 +4,7 @@ export class MittodaturaError extends Error {
   constructor(code, message, statusCode) {
     super(`${code}: ${message} (${statusCode})`);
     this.code = code;
+    this.message = message;
     this.statusCode = statusCode;
   }
 }
@@ -19,25 +20,35 @@ export class MittodaturaClient {
     return this.#request("GET", `${this.baseUrl}/api/v1/catalog`);
   }
 
+  /** Баланс организации по API-ключу. */
+  async getBalance() {
+    return this.#request("GET", `${this.baseUrl}/api/v1/balance`);
+  }
+
   async createOrder({ externalOrderId, productSku, customerPayload }) {
+    const idempotencyKey = String(externalOrderId ?? "");
+    if (!idempotencyKey || idempotencyKey.length > 128) {
+      throw new RangeError("externalOrderId must be 1..128 characters (Idempotency-Key)");
+    }
+
     return this.#request(
       "POST",
       `${this.baseUrl}/api/v1/orders`,
       { productSku, customerPayload },
-      { "Idempotency-Key": String(externalOrderId) }
+      { "Idempotency-Key": idempotencyKey }
     );
   }
 
   async getOrder(orderId) {
-    return this.#request("GET", `${this.baseUrl}/api/v1/orders/${orderId}`);
+    return this.#request("GET", `${this.baseUrl}/api/v1/orders/${encodeURIComponent(orderId)}`);
   }
 
   async fulfillAndWait({
     externalOrderId,
     productSku,
     customerPayload,
-    pollIntervalMs = 1000,
-    timeoutMs = 45000,
+    pollIntervalMs = 1500,
+    timeoutMs = 180000,
   }) {
     const created = await this.createOrder({ externalOrderId, productSku, customerPayload });
     const deadline = Date.now() + timeoutMs;
@@ -80,15 +91,24 @@ export class MittodaturaClient {
     });
 
     const text = await res.text();
-    const data = text ? JSON.parse(text) : {};
+    let data = {};
+    if (text) {
+      try {
+        data = JSON.parse(text);
+      } catch {
+        data = {};
+      }
+    }
 
     if (res.ok) return data;
 
-    const err = data.error || {};
-    throw new MittodaturaError(
-      err.code || `HTTP_${res.status}`,
-      err.message || text,
-      res.status
-    );
+    // {"error":{"code","message"}} или старый {"error":"текст"}
+    const error = data?.error;
+    const code = (error && typeof error === "object" && error.code) || `HTTP_${res.status}`;
+    const message =
+      (error && typeof error === "object" && error.message) ||
+      (typeof error === "string" ? error : text);
+
+    throw new MittodaturaError(code, message, res.status);
   }
 }
