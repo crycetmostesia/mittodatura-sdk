@@ -30,8 +30,17 @@ final class MittodaturaClient
         return $this->request('GET', $this->baseUrl . '/api/v1/catalog');
     }
 
+    public function getBalance(): array
+    {
+        return $this->request('GET', $this->baseUrl . '/api/v1/balance');
+    }
+
     public function createOrder(string $externalOrderId, string $productSku, array $customerPayload): array
     {
+        if ($externalOrderId === '' || strlen($externalOrderId) > 128) {
+            throw new InvalidArgumentException('externalOrderId must be 1..128 characters (Idempotency-Key)');
+        }
+
         return $this->request(
             'POST',
             $this->baseUrl . '/api/v1/orders',
@@ -52,8 +61,8 @@ final class MittodaturaClient
         string $externalOrderId,
         string $productSku,
         array $customerPayload,
-        int $pollIntervalMs = 1000,
-        int $timeoutSec = 45
+        int $pollIntervalMs = 1500,
+        int $timeoutSec = 180
     ): array {
         $created = $this->createOrder($externalOrderId, $productSku, $customerPayload);
         $orderId = $created['orderId'];
@@ -121,11 +130,15 @@ final class MittodaturaClient
             return $data;
         }
 
-        $err = $data['error'] ?? [];
-        throw new MittodaturaException(
-            $err['code'] ?? "HTTP_{$status}",
-            $err['message'] ?? $raw,
-            $status
-        );
+        $err = $data['error'] ?? null;
+        if (is_array($err)) {
+            $code = $err['code'] ?? "HTTP_{$status}";
+            $message = $err['message'] ?? $raw;
+        } else {
+            $code = "HTTP_{$status}";
+            $message = is_string($err) ? $err : $raw;
+        }
+
+        throw new MittodaturaException($code, $message, $status);
     }
 }
